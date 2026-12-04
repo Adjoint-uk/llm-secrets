@@ -144,6 +144,8 @@ Don't. The whole point is that secrets live in the encrypted store, the wrapper 
 
 It will. Wrappers in `~/.local/bin/` are PATH-resolved by everything that respects `$PATH`, including subprocesses spawned by Claude Code, scripts, cron jobs, and other tools. As long as the agent's shell inherits the user's PATH and the user has an active llms session, the wrapper works transparently. If you want to be explicit, the agent can `llms session-start` itself before calling the wrapped tool.
 
+This only holds for agents running on your machine. An agent in a vendor's cloud container has no store, no session and no wrapper; see [Cloud agents](cloud-agents.md).
+
 ## Coming in v2.1
 
 The wrapper-script pattern accumulates boilerplate when you have many tools needing overlapping secret bundles. v2.1 introduces **profiles** — named bundles defined in `~/.config/llm-secrets/profiles.toml`. The iba-connect wrapper above will become:

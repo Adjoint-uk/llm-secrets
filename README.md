@@ -230,6 +230,7 @@ Without a policy file, all secrets are accessible (backwards compatible).
 ## Documentation
 
 - [Usage walkthrough](docs/USAGE.md) — every command with examples
+- [Cloud agents](docs/cloud-agents.md) — agents that run in a vendor's cloud, where `llms` itself can't
 - [Security model](docs/SECURITY-MODEL.md) — threat model + architectural guarantees
 - [ADRs](docs/adr/) — design decisions, including why there is no `get` command
 

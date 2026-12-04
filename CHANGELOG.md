@@ -6,7 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- **The cloud-agent ADR is now ADR 0012** ([docs/adr/0012-cloud-agents-via-proxy.md](docs/adr/0012-cloud-agents-via-proxy.md), proposed). #52 had merged it as a second ADR 0011, proposing a new broker that duplicated the credential proxy. It now builds on the proxy: cloud agents reach `llms proxy` through a TLS tunnel, with the macaroon injected by the platform, and it lists the gaps to close (per-token revocation, tunnel headers, caller audit, token lifetime).
+
 ### Added
+
+- **Cloud agents guide** ([docs/cloud-agents.md](docs/cloud-agents.md)). How to give an agent that runs in a vendor's cloud the use of a secret without handing it over: run the step on your machine, platform credential injection, CI secrets, or (experimental) `llms proxy` behind a tunnel.
 
 - **`llms proxy` — credential proxy, route mode** (#48, closes #46; ADR 0011). `llms proxy serve` listens on loopback; the agent calls `http://127.0.0.1:PORT/<service>/<path>` carrying only a macaroon, and the proxy verifies it against the request it is about to send (host from config, never the request), injects the real credential from the store (`bearer`, `basic` or a named header), forwards over HTTPS, and audits. Fails closed with generic responses; redirects are never followed; path/JSON ambiguity (including duplicate keys and method-override headers) is refused; request bodies are capped. `llms proxy check` validates the services file (`proxy.toml`). Adds `ureq` and `tiny_http`. See [docs/PROXY.md](docs/PROXY.md).
 - **`macaroon mint` request-scope flags**: `--host`, `--method`, `--path`, `--body-eq`, `--body-glob`, `--body-key` mint the request-scoped caveats from #47 (only the proxy can satisfy them).
