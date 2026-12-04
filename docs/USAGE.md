@@ -13,6 +13,10 @@ changes which commands matter.
    The agent gets only what it needs, only for as long as it needs it,
    and you can kill the grant instantly.
 
+Both assume the agent runs on your machine. For agents that run in a
+vendor's cloud (Claude Code on the web, Codex cloud, Cursor background
+agents), see [Cloud agents](cloud-agents.md).
+
 For *why* the tool is shaped this way, read the [README](../README.md)
 and the [ADRs](adr/).
 
