@@ -1,0 +1,36 @@
+name: Website
+
+# Deploys site/ to the Cloudflare Pages project "llms"
+# (https://llms.adjoint.uk) whenever it changes on main.
+# Needs repo secrets CLOUDFLARE_API_TOKEN (Pages: Edit) and CLOUDFLARE_ACCOUNT_ID.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - ".github/workflows/site.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy to Cloudflare Pages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Stage files (README stays out of the public site)
+        run: |
+          mkdir -p "$RUNNER_TEMP/site"
+          rsync -a --exclude README.md site/ "$RUNNER_TEMP/site/"
+      - uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy ${{ runner.temp }}/site --project-name=llms --branch=main --commit-hash=${{ github.sha }}
