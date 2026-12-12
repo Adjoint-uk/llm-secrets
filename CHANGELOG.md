@@ -6,20 +6,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-### Changed
-
-- **Releases publish to crates.io and GitHub Releases together.** The release workflow used to skip crates.io silently when `CARGO_REGISTRY_TOKEN` was missing, which is why crates.io stopped at 3.0.1 while GitHub has 3.1.0. It now fails before building if the token is missing or the tag doesn't match `Cargo.toml`, publishes to crates.io before creating the GitHub Release, and can be re-run after a partial failure. Release steps are in [CONTRIBUTING.md](CONTRIBUTING.md#releasing).
-
-- **The cloud-agent ADR is now ADR 0012** ([docs/adr/0012-cloud-agents-via-proxy.md](docs/adr/0012-cloud-agents-via-proxy.md), proposed). #52 had merged it as a second ADR 0011, proposing a new broker that duplicated the credential proxy. It now builds on the proxy: cloud agents reach `llms proxy` through a TLS tunnel, with the macaroon injected by the platform, and it lists the gaps to close (per-token revocation, tunnel headers, caller audit, token lifetime).
+On `main`, not yet released. The project is dormant (see the README), so no release date is set.
 
 ### Added
-
-- **Cloud agents guide** ([docs/cloud-agents.md](docs/cloud-agents.md)). How to give an agent that runs in a vendor's cloud the use of a secret without handing it over: run the step on your machine, platform credential injection, CI secrets, or (experimental) `llms proxy` behind a tunnel.
 
 - **`llms proxy` — credential proxy, route mode** (#48, closes #46; ADR 0011). `llms proxy serve` listens on loopback; the agent calls `http://127.0.0.1:PORT/<service>/<path>` carrying only a macaroon, and the proxy verifies it against the request it is about to send (host from config, never the request), injects the real credential from the store (`bearer`, `basic` or a named header), forwards over HTTPS, and audits. Fails closed with generic responses; redirects are never followed; path/JSON ambiguity (including duplicate keys and method-override headers) is refused; request bodies are capped. `llms proxy check` validates the services file (`proxy.toml`). Adds `ureq` and `tiny_http`. See [docs/PROXY.md](docs/PROXY.md).
 - **`macaroon mint` request-scope flags**: `--host`, `--method`, `--path`, `--body-eq`, `--body-glob`, `--body-key` mint the request-scoped caveats from #47 (only the proxy can satisfy them).
 - **Profile inheritance — `extends`** (#20, ADR 0008 Phase 2). A profile can `extends = "parent"` to inherit its `secrets`, `env`, `ttl`, and `repo`/`branch`/`agent` caveats. Additive-only: `secrets` may narrow to a subset of the parent's, `ttl` may shorten but never lengthen, and `repo`/`branch`/`agent` may only be set by the child if the parent left them unset — never overridden. Cycles and unknown parents are rejected at load time.
 - **`profiles.d/` per-machine overrides** (#21, ADR 0008 Phase 2). Any `*.toml` file dropped in `~/.config/llm-secrets/profiles.d/` is layered on top of `profiles.toml`: a profile name defined there fully replaces the same-named entry (or adds a new machine-local profile). Meant for per-machine config that isn't dotfile-synced. The same name in two different `profiles.d` files is rejected as ambiguous; `profiles.toml` itself is now optional if `profiles.d/` alone defines at least one profile.
+
+### Changed
+
+- **Releases publish to crates.io and GitHub Releases together.** The release workflow used to skip crates.io silently when `CARGO_REGISTRY_TOKEN` was missing, which is why crates.io stopped at 3.0.1 while GitHub has 3.1.0. It now fails before building if the token is missing or the tag doesn't match `Cargo.toml`, publishes to crates.io before creating the GitHub Release, and can be re-run after a partial failure. Release steps are in [CONTRIBUTING.md](CONTRIBUTING.md#releasing).
+
+### Documentation
+
+- **Cloud agents guide** ([docs/cloud-agents.md](docs/cloud-agents.md)). How to give an agent that runs in a vendor's cloud the use of a secret without handing it over: run the step on your machine, platform credential injection, CI secrets, or (experimental) `llms proxy` behind a tunnel.
+- **The cloud-agent ADR is now ADR 0012** ([docs/adr/0012-cloud-agents-via-proxy.md](docs/adr/0012-cloud-agents-via-proxy.md), proposed). #52 had merged it as a second ADR 0011, proposing a new broker that duplicated the credential proxy. It now builds on the proxy: cloud agents reach `llms proxy` through a TLS tunnel, with the macaroon injected by the platform, and it lists the gaps to close (per-token revocation, tunnel headers, caller audit, token lifetime).
+- **The project is marked dormant** in the README.
 
 ## [3.1.0] — 2026-07-22
 
@@ -32,6 +36,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Opt-in fail-closed audit** (#26, ADR 0010). Set `LLM_SECRETS_AUDIT_STRICT=1` to make a failed audit write on the secret-access path fail the operation closed. The default is unchanged (best-effort/fail-open, now with a stderr warning on failure).
 - **Glob support in the `repo` caveat matcher** (#22, ADR 0008 Phase 2). `repo = "adjoint/*"` in a profile (or `RepoEq` on a minted macaroon) now matches any repo starting with `adjoint/`. Exact-match patterns (no `*`) are unchanged.
 - **MSRV declared**: `rust-version = "1.85"` in `Cargo.toml`, matching the edition 2024 floor.
+
+## [3.0.1] — 2026-04-10
+
+### Fixed
+
+- An expired session on the direct-CLI path is re-minted as a fresh 1h session, instead of failing with a confusing caveat error. Before, only a missing session was auto-minted.
 
 ## [3.0.0] — 2026-04-10
 
@@ -61,6 +71,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ~/.config/llm-secrets/        (XDG_CONFIG_HOME — config)
   profiles.toml                profile recipes
 ```
+
+## [2.2.1] — 2026-04-10
+
+### Fixed
+
+- `profile exec` and `profile mint` auto-mint a session like the other daily-use commands, instead of failing without an explicit `session-start`.
+
+### Documentation
+
+- `docs/USAGE.md` rewritten around the two main use cases.
 
 ## [2.2.0] — 2026-04-10
 
@@ -246,6 +266,15 @@ The Rust rewrite is complete and the workload identity model is fully wired.
 
 - Final Python release. SOPS wrapper. Superseded by the Rust rewrite.
 
+[Unreleased]: https://github.com/adjoint-uk/llm-secrets/compare/v3.1.0...HEAD
+[3.1.0]: https://github.com/adjoint-uk/llm-secrets/releases/tag/v3.1.0
+[3.0.1]: https://github.com/adjoint-uk/llm-secrets/releases/tag/v3.0.1
+[3.0.0]: https://github.com/adjoint-uk/llm-secrets/releases/tag/v3.0.0
+[2.2.1]: https://github.com/adjoint-uk/llm-secrets/releases/tag/v2.2.1
+[2.2.0]: https://github.com/adjoint-uk/llm-secrets/releases/tag/v2.2.0
+[2.1.2]: https://github.com/adjoint-uk/llm-secrets/releases/tag/v2.1.2
+[2.1.1]: https://github.com/adjoint-uk/llm-secrets/releases/tag/v2.1.1
+[2.1.0]: https://github.com/adjoint-uk/llm-secrets/releases/tag/v2.1.0
 [2.0.0]: https://github.com/adjoint-uk/llm-secrets/releases/tag/v2.0.0
 [1.1.0]: https://github.com/adjoint-uk/llm-secrets/releases/tag/v1.1.0
 [1.0.0]: https://github.com/adjoint-uk/llm-secrets/releases/tag/v1.0.0

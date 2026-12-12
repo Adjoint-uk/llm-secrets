@@ -3,6 +3,8 @@
 [![CI](https://github.com/adjoint-uk/llm-secrets/actions/workflows/ci.yml/badge.svg)](https://github.com/adjoint-uk/llm-secrets/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
+> **Dormant (December 2026).** Adjoint no longer runs `llm-secrets` day to day: its own machines and agents moved to a self-hosted secrets store with SPIFFE workload identity. The project is kept because the design has merit and we may come back to it. v3.1.0 is the latest release; `main` builds and its tests pass, but new issues and pull requests may not get a reply for a while.
+
 **The first secrets manager built around capability delegation for AI coding agents.**
 
 You don't *give* your AI agent your credentials. You *delegate* a slice of your identity to it — narrowed to one secret, one repo, one branch, five minutes — using an attenuated, signed bearer token. The agent can use what you've given it. It cannot widen the grant. It cannot escalate.
@@ -53,6 +55,8 @@ Underneath the macaroon layer, `llm-secrets` is also a properly-built workload-i
 The macaroon layer is the cutting edge. Everything else is the foundation that makes the cutting edge mean something.
 
 ## Installation
+
+Prebuilt binaries for Linux and macOS are on [GitHub Releases](https://github.com/adjoint-uk/llm-secrets/releases). Or from crates.io (currently 3.0.1, behind the latest release):
 
 ```bash
 cargo install llm-secrets
@@ -238,7 +242,7 @@ Without a policy file, all secrets are accessible (backwards compatible).
 
 **v3.1 — released** ([GitHub releases](https://github.com/adjoint-uk/llm-secrets/releases), prebuilt binaries for Linux and macOS). Strict-mode and hygiene: `exec --leased` fails closed unless every injected secret holds a current lease; `LLM_SECRETS_AUDIT_STRICT=1` makes a failed audit write stop the operation; the `repo` caveat accepts globs (`adjoint/*`); and `profile show` warns about secrets missing from the store. See [ADR 0009](docs/adr/0009-no-mcp-write-tools.md), [ADR 0010](docs/adr/0010-fail-closed-audit.md) and the [CHANGELOG](CHANGELOG.md) for the full notes.
 
-Coming next, already on `main`: profile inheritance (`extends`) and per-machine `profiles.d/` overrides.
+Unreleased, on `main`: the `llms proxy` credential proxy, profile inheritance (`extends`) and per-machine `profiles.d/` overrides. See the [CHANGELOG](CHANGELOG.md#unreleased). No release is planned while the project is dormant.
 
 Built on:
 
