@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **Releases publish to crates.io and GitHub Releases together.** The release workflow used to skip crates.io silently when `CARGO_REGISTRY_TOKEN` was missing, which is why crates.io stopped at 3.0.1 while GitHub has 3.1.0. It now fails before building if the token is missing or the tag doesn't match `Cargo.toml`, publishes to crates.io before creating the GitHub Release, and can be re-run after a partial failure. Release steps are in [CONTRIBUTING.md](CONTRIBUTING.md#releasing).
+
 - **The cloud-agent ADR is now ADR 0012** ([docs/adr/0012-cloud-agents-via-proxy.md](docs/adr/0012-cloud-agents-via-proxy.md), proposed). #52 had merged it as a second ADR 0011, proposing a new broker that duplicated the credential proxy. It now builds on the proxy: cloud agents reach `llms proxy` through a TLS tunnel, with the macaroon injected by the platform, and it lists the gaps to close (per-token revocation, tunnel headers, caller audit, token lifetime).
 
 ### Added
