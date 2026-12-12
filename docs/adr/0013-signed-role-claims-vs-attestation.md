@@ -1,6 +1,6 @@
 # ADR 0013 — Signed role claims for agents: what `llms` can and cannot replace
 
-- **Status**: Proposed (design note; no code)
+- **Status**: Proposed (design note; no code). Revised 12 Dec: recommends the Claude session token
 - **Date**: 2026-12-12
 - **Builds on**: ADR 0004 (session identity), ADR 0006 (macaroons), ADR 0011 (credential proxy), ADR 0012 (cloud agents)
 - **Context elsewhere**: on 11 Dec 2026 the Adjoint estate moved to OpenBao, with workload identity from tsidp or
@@ -149,30 +149,138 @@ Unix-user granularity.
 
 ## Recommendation
 
-1. **For the Adjoint estate, don't build the `llms` issuer to replace SPIRE.** Keep phase 1 as planned: try
-   tsidp first, and fall back to SPIRE only if per-process identity is needed.
-2. **Try letting the platform be the attester for Claude Code sessions.** If self-hosted environments are
-   available on the plan, running the runner on hetzner04 gives each session an Anthropic-signed JWT. OpenBao's
-   JWT auth can trust it directly, with `jwks_url` set to Anthropic's JWKS, `bound_issuer: ccr`, the
-   `ccpool_…` id in `bound_audiences`, and `bound_claims` on `ccr:role` and `/act/sub`. That gives
-   per-session identity with no SPIRE and no `llms`. Non-Claude workloads (the CI runner, scheduled jobs)
-   still need tsidp or SPIRE.
-3. **Keep the proxy.** The proxy is not authentication overhead. It is what keeps a bearer credential out of
-   a session where any tool can read the environment. Anthropic's Agent Proxy makes the same choice.
-4. **If `llms` is revived, realign it as follows:**
-   - (a) Make a verified external JWT (SPIFFE, Claude session, GitHub OIDC) the **root** for minting, in
-     place of the local session file. This closes ADR 0012's "what a remote proxy cannot check" gap.
+**Use Anthropic's session token as the agent identity for Claude Code sessions.** The owner confirmed on
+12 Dec that Adjoint's plan should include self-hosted environments. Of the options above, this is the only
+one where something the agent can't control (Anthropic's control plane, which created the session) vouches
+for the session, and where we neither run nor write an issuer. OpenBao checks it with its stock JWT auth
+method. There is no SPIRE, no tsidp, and no `llms` on this path.
+
+1. **Claude Code sessions: the Anthropic session JWT, verified by OpenBao.** Run the self-hosted runner on
+   hetzner04. Each session then gets `CLAUDE_CODE_SESSION_ACCESS_TOKEN`, which it exchanges for a
+   short-lived, read-only OpenBao token. Steps are below.
+2. **Everything else (the CI runner, scheduled jobs, pods): tsidp, falling back to SPIRE, as planned in
+   phase 1.** Anthropic only vouches for its own sessions.
+3. **Keep the proxy (phase 2).** The session JWT and the OpenBao token it buys can both be read by any code in
+   the session, so the policy behind them must stay narrow until a proxy holds the credentials instead.
+   Anthropic's Agent Proxy makes the same choice.
+4. **Don't build the `llms` issuer.** If `llms` is revived, realign it:
+   - (a) Make a verified external JWT (the Claude session token, a SPIFFE SVID, GitHub OIDC) the **root** for
+     minting, in place of the local session file. This closes ADR 0012's "what a remote proxy cannot check"
+     gap.
    - (b) Move from HMAC macaroons to **Biscuit**, so verifiers other than `llms` can check tokens offline.
    - (c) Offer `llms agent` (the daemon above) only as a fallback issuer for setups with no infrastructure.
    - (d) Emit `wimse://` or `spiffe://` subjects and RFC 8693 `act` chains, so tokens drop straight into
      OpenBao and OPA.
 
+### Trade-off
+
+The token is verifiable only for sessions in a **self-hosted** environment, which run on our hardware.
+Sessions on Anthropic-hosted cloud environments get a different token (`sk-ant-si-`) that Anthropic does not
+document for third-party verification. So this route means "Claude Code sessions run on hetzner04", not "no
+infrastructure of our own". If Anthropic later publishes keys for hosted sessions, the OpenBao side below
+stays the same apart from the key URL and the audience.
+
+## Trying it
+
+A trial on one environment, read-only. The OpenBao and host steps are live changes, so each one needs the
+owner's go-ahead in the infra repo, as its CLAUDE.md requires.
+
+### 1. Account checks (owner, on claude.ai)
+
+- [ ] The organization is on a **Team or Enterprise** plan and you hold the **Owner** role. Self-hosted
+      environments are a public beta limited to those plans.
+- [ ] On the **Cloud environments** admin page (<https://claude.ai/admin-settings/cloud-environments>), turn on
+      **Allow self-hosted environments**. The **New** button doesn't appear until it is on.
+- [ ] The **GitHub connector** is on for the organization, and your own GitHub is connected, so sessions can
+      pick repositories.
+- [ ] Create one environment per trust level. For the trial, that is a single `hetzner04-agents-read`
+      environment. Copy its **environment key** (shown once, valid 365 days) and note its `ccpool_…` id.
+
+### 2. Runner on hetzner04 (owner's go-ahead)
+
+- Claude Code **v2.1.224 or later** and git 2.24 or later. Check with `claude self-hosted-runner --help`.
+- Run it as a **dedicated Unix user** (say `claude-runner`), not as the owner, with its own base directory
+  that is not under anyone's home. Store the key at a path only that user can read, and pass it with
+  `--environment-secret-file`.
+- Outbound HTTPS to `api.anthropic.com`, `claude.ai` and GitHub, plus OpenBao's tailnet address.
+- Run it under systemd with `Restart=always`, since the runner exits after it has served a session.
+- Start a test session at claude.ai/code in the new environment. In the session, run
+  `"$CLAUDE_RUNNER_CLAUDE_BIN" self-hosted-runner decode-token` and record `act.sub` (your `user:…` id) and
+  `ccr:pool_id`. The binding below needs both.
+
+### 3. OpenBao JWT auth mount (owner's go-ahead)
+
+Use a **separate mount**, because a JWT mount accepts only one key source (`oidc_discovery_url`, `jwks_url` or
+`jwt_validation_pubkeys`), and tsidp or SPIRE will need their own. Anthropic's issuer is the bare string
+`ccr`, with no discovery document, so use `jwks_url` with `bound_issuer`:
+
+```sh
+bao auth enable -path=claude-session jwt
+bao write auth/claude-session/config \
+    jwks_url="https://api.anthropic.com/v1/code/.well-known/jwks.json" \
+    bound_issuer="ccr"
+```
+
+### 4. Map claims to roles
+
+**The environment is the role.** `aud` holds the environment's `ccpool_…` id, so each OpenBao role binds to one
+environment, and you choose a trust level by picking an environment when you start a session. Then narrow by
+who created the session:
+
+| Check | Claim | Bound to |
+|---|---|---|
+| This environment only (rejects every other organization) | `aud` | the `ccpool_…` id (`bound_audiences`) |
+| A session token, not a runner or work-order token | `ccr:role` | `session_worker` |
+| Started by the owner | `/act/sub` (JSON pointer) | `user:<owner's id>` |
+| Or: started by a Claude Tag channel agent (optional, a separate role) | `/act/sub` | `agent:<id>` |
+
+```sh
+bao write auth/claude-session/role/agents-read - <<'JSON'
+{
+  "role_type": "jwt",
+  "bound_audiences": ["ccpool_..."],
+  "bound_claims": { "ccr:role": "session_worker", "/act/sub": "user:..." },
+  "user_claim": "sub",
+  "claim_mappings": { "ccr:session_id": "session_id", "jti": "jti", "/act/sub": "creator" },
+  "token_policies": ["agents-read-only"],
+  "token_no_default_policy": true,
+  "token_ttl": "15m",
+  "token_max_ttl": "1h",
+  "token_bound_cidrs": ["<hetzner04 tailnet address>/32"]
+}
+JSON
+```
+
+- `user_claim: sub` makes each session (`ccr:session:<id>`) its own OpenBao entity alias, and
+  `claim_mappings` puts the session id, the `jti` and the creator into the audit log.
+- `agents-read-only` is the read-only half of the `agents-read` split that the migration plan already lists as
+  open. Don't hand a session a write-capable token on this route.
+- A Claude Tag role, if wanted, is a second role on the same mount, bound to `agent:` subjects.
+
+### 5. Log in from a session
+
+```sh
+jwt="${CLAUDE_CODE_SESSION_ACCESS_TOKEN#sk-ant-cc-}"   # strip the prefix first
+bao write -field=token auth/claude-session/login role=agents-read jwt="$jwt"
+```
+
+Then test that it fails when it should: a token from a different environment, a missing prefix strip, and a
+login from another host (blocked by `token_bound_cidrs`).
+
+### Limits to accept for the trial
+
+- The session JWT lives for up to 8 hours and cannot be revoked. A leaked one can log in until it expires,
+  from hetzner04 only, because of the CIDR binding. Revoking the environment key stops new sessions, not
+  existing tokens.
+- Anything running in the session can read both tokens. Keep the policy read-only until phase 2's proxy does
+  the login instead of the session.
+- The feature is beta. Claim names may change, so pin only the claims listed above.
+
 ## Open questions
 
-- Is Claude Code's self-hosted environments feature available on Adjoint's plan? Recommendation 2 depends on it.
-- Can tsidp issue tokens to tagged workloads? The infra plan already lists this as the first test of phase 1.
-- Is a per-uid split of agent workloads on hetzner04 acceptable? Every local attestor, SPIRE included, needs it
-  for per-role identity.
+- Can tsidp issue tokens to tagged workloads? That decides tsidp or SPIRE for non-Claude workloads.
+- Can the proxy (phase 2) log in to OpenBao on a session's behalf with the session JWT, so that the OpenBao
+  token never enters the session?
 
 ## References
 
@@ -187,3 +295,5 @@ Unix-user granularity.
 - Claude Code session identity: https://code.claude.com/docs/en/self-hosted-environments-identity
 - Claude Tag identity token: https://claude.com/docs/claude-tag/admins/federated-access/token-reference
 - tsidp: https://tailscale.com/docs/features/tsidp
+- Self-hosted environments quickstart: https://code.claude.com/docs/en/self-hosted-environments-quickstart
+- OpenBao JWT auth API: https://openbao.org/docs/api/auth/jwt/
