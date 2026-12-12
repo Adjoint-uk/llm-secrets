@@ -64,6 +64,16 @@ Look for issues labelled [`good first issue`](https://github.com/adjoint-uk/llm-
 - Prefer returning `Result` over panicking
 - Use `secrecy::SecretString` and `zeroize` for sensitive data in memory
 
+## Releasing
+
+Releases go to [GitHub Releases](https://github.com/adjoint-uk/llm-secrets/releases) (prebuilt `llms` binaries for Linux and macOS) and to [crates.io](https://crates.io/crates/llm-secrets) from the same tag.
+
+1. In a PR, set `version` in `Cargo.toml`, run `cargo build` so `Cargo.lock` follows, and move the CHANGELOG's Unreleased notes under the new version. Merge it.
+2. Tag the merge commit on `main` and push the tag: `git tag v3.2.0 && git push origin v3.2.0`.
+3. `.github/workflows/release.yml` checks that the tag matches `Cargo.toml` and that `CARGO_REGISTRY_TOKEN` is set, builds the binaries, publishes to crates.io, then creates the GitHub Release. If any step fails, nothing later runs; fix it and re-run the workflow.
+
+`CARGO_REGISTRY_TOKEN` is a crates.io API token with the `publish-update` scope for `llm-secrets`, stored as a repository Actions secret.
+
 ## Reporting Security Issues
 
 See [SECURITY.md](SECURITY.md).
