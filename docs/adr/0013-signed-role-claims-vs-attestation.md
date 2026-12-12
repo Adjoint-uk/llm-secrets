@@ -1,6 +1,6 @@
 # ADR 0013 — Signed role claims for agents: what `llms` can and cannot replace
 
-- **Status**: Proposed (design note; no code). Revised 12 Dec: recommends the Claude session token
+- **Status**: Proposed (design note; no code). Revised 12 Dec after owner review: keep SPIRE/tsidp; Claude session token optional
 - **Date**: 2026-12-12
 - **Builds on**: ADR 0004 (session identity), ADR 0006 (macaroons), ADR 0011 (credential proxy), ADR 0012 (cloud agents)
 - **Context elsewhere**: on 11 Dec 2026 the Adjoint estate moved to OpenBao, with workload identity from tsidp or
@@ -147,30 +147,49 @@ Unix-user granularity.
 - **As a fallback issuer for a single developer with no infrastructure:** acceptable, if it is labelled
   honestly as uid-level attestation.
 
+## End to end: from agent to credential
+
+Whatever issues the identity, the chain is the same:
+
+1. **Identity.** Something the agent cannot control vouches for it with a short-lived signed ID. SPIRE does this
+   by Unix user, systemd unit or pod, tsidp by tailnet node or tag, and Anthropic by session.
+2. **Role.** OpenBao (JWT auth role) or OPA maps the ID to a role, for example "unit `claude-ops` on hetzner04
+   gets `cloudflare-read`".
+3. **Permissions.** An OpenBao policy decides which keys the role may fetch. OPA decides which requests it may
+   make (host, path, method).
+4. **Credentials through the proxy.** The agent calls the API with no key. The proxy identifies the caller,
+   asks OPA, fetches the key from OpenBao and adds it to the request. With SPIRE, the agent talks mTLS to Envoy
+   with its X.509-SVID, so the proxy knows the caller on every request and the agent holds no key at all.
+
+**Per-agent identity requires per-agent separation.** Nothing can tell apart two agents that run as the same
+Unix user in the same session: not SPIRE, not `llms`, not Anthropic. One identity per agent therefore means
+one Unix user, systemd unit or container per agent, and SPIRE then gives each its own SPIFFE ID. The Anthropic
+session token identifies a session, but its role comes from the environment, so every session in an
+environment shares one role. Claude Tag is the one Anthropic product with a real per-agent ID (one per Slack
+channel).
+
 ## Recommendation
 
-**Use Anthropic's session token as the agent identity for Claude Code sessions.** The owner confirmed on
-12 Dec that Adjoint's plan should include self-hosted environments. Of the options above, this is the only
-one where something the agent can't control (Anthropic's control plane, which created the session) vouches
-for the session, and where we neither run nor write an issuer. OpenBao checks it with its stock JWT auth
-method. There is no SPIRE, no tsidp, and no `llms` on this path.
+**Keep the planned stack, and give each agent its own Unix user, unit or container.** SPIRE (or tsidp, if it
+can issue tokens to tagged workloads) provides identity, OpenBao and OPA turn it into permissions, and the proxy
+injects keys. The owner reviewed the alternatives on 12 Dec and found the gain from the others small.
 
-1. **Claude Code sessions: the Anthropic session JWT, verified by OpenBao.** Run the self-hosted runner on
-   hetzner04. Each session then gets `CLAUDE_CODE_SESSION_ACCESS_TOKEN`, which it exchanges for a
-   short-lived, read-only OpenBao token. Steps are below.
-2. **Everything else (the CI runner, scheduled jobs, pods): tsidp, falling back to SPIRE, as planned in
-   phase 1.** Anthropic only vouches for its own sessions.
-3. **Keep the proxy (phase 2).** The session JWT and the OpenBao token it buys can both be read by any code in
-   the session, so the policy behind them must stay narrow until a proxy holds the credentials instead.
-   Anthropic's Agent Proxy makes the same choice.
-4. **Don't build the `llms` issuer.** If `llms` is revived, realign it:
-   - (a) Make a verified external JWT (the Claude session token, a SPIFFE SVID, GitHub OIDC) the **root** for
+1. **Don't build the `llms` issuer.** It would re-implement a SPIRE agent with weaker key handling.
+2. **Treat the Anthropic session token as an optional, later extra.** It adds two things SPIRE cannot see
+   (which session, and who started it) and saves SPIRE for Claude sessions only. It needs sessions to run on a
+   self-hosted runner, and everything else still needs SPIRE or tsidp. It is only another OpenBao JWT mount,
+   so it can be added at any time without changing the rest. The steps are kept below for that day.
+3. **Keep the proxy (phase 2).** It is what keeps credentials out of the agent.
+4. **If `llms` is revived, realign it:**
+   - (a) Make a verified external JWT (a SPIFFE SVID, the Claude session token, GitHub OIDC) the **root** for
      minting, in place of the local session file. This closes ADR 0012's "what a remote proxy cannot check"
      gap.
    - (b) Move from HMAC macaroons to **Biscuit**, so verifiers other than `llms` can check tokens offline.
    - (c) Offer `llms agent` (the daemon above) only as a fallback issuer for setups with no infrastructure.
    - (d) Emit `wimse://` or `spiffe://` subjects and RFC 8693 `act` chains, so tokens drop straight into
      OpenBao and OPA.
+
+## Optional: the Claude session token
 
 ### Trade-off
 
@@ -180,12 +199,12 @@ document for third-party verification. So this route means "Claude Code sessions
 infrastructure of our own". If Anthropic later publishes keys for hosted sessions, the OpenBao side below
 stays the same apart from the key URL and the audience.
 
-## Trying it
+### Trying it
 
 A trial on one environment, read-only. The OpenBao and host steps are live changes, so each one needs the
 owner's go-ahead in the infra repo, as its CLAUDE.md requires.
 
-### 1. Account checks (owner, on claude.ai)
+#### 1. Account checks (owner, on claude.ai)
 
 - [ ] The organization is on a **Team or Enterprise** plan and you hold the **Owner** role. Self-hosted
       environments are a public beta limited to those plans.
@@ -196,7 +215,7 @@ owner's go-ahead in the infra repo, as its CLAUDE.md requires.
 - [ ] Create one environment per trust level. For the trial, that is a single `hetzner04-agents-read`
       environment. Copy its **environment key** (shown once, valid 365 days) and note its `ccpool_…` id.
 
-### 2. Runner on hetzner04 (owner's go-ahead)
+#### 2. Runner on hetzner04 (owner's go-ahead)
 
 - Claude Code **v2.1.224 or later** and git 2.24 or later. Check with `claude self-hosted-runner --help`.
 - Run it as a **dedicated Unix user** (say `claude-runner`), not as the owner, with its own base directory
@@ -208,7 +227,7 @@ owner's go-ahead in the infra repo, as its CLAUDE.md requires.
   `"$CLAUDE_RUNNER_CLAUDE_BIN" self-hosted-runner decode-token` and record `act.sub` (your `user:…` id) and
   `ccr:pool_id`. The binding below needs both.
 
-### 3. OpenBao JWT auth mount (owner's go-ahead)
+#### 3. OpenBao JWT auth mount (owner's go-ahead)
 
 Use a **separate mount**, because a JWT mount accepts only one key source (`oidc_discovery_url`, `jwks_url` or
 `jwt_validation_pubkeys`), and tsidp or SPIRE will need their own. Anthropic's issuer is the bare string
@@ -221,7 +240,7 @@ bao write auth/claude-session/config \
     bound_issuer="ccr"
 ```
 
-### 4. Map claims to roles
+#### 4. Map claims to roles
 
 **The environment is the role.** `aud` holds the environment's `ccpool_…` id, so each OpenBao role binds to one
 environment, and you choose a trust level by picking an environment when you start a session. Then narrow by
@@ -257,7 +276,7 @@ JSON
   open. Don't hand a session a write-capable token on this route.
 - A Claude Tag role, if wanted, is a second role on the same mount, bound to `agent:` subjects.
 
-### 5. Log in from a session
+#### 5. Log in from a session
 
 ```sh
 jwt="${CLAUDE_CODE_SESSION_ACCESS_TOKEN#sk-ant-cc-}"   # strip the prefix first
@@ -267,7 +286,7 @@ bao write -field=token auth/claude-session/login role=agents-read jwt="$jwt"
 Then test that it fails when it should: a token from a different environment, a missing prefix strip, and a
 login from another host (blocked by `token_bound_cidrs`).
 
-### Limits to accept for the trial
+#### Limits to accept for the trial
 
 - The session JWT lives for up to 8 hours and cannot be revoked. A leaked one can log in until it expires,
   from hetzner04 only, because of the CIDR binding. Revoking the environment key stops new sessions, not
